@@ -25,8 +25,15 @@
         "observation": {
             "type": "object",
             "properties": {
-                "name": { "type": "string" },
-                "data": { "type": "array", "items": {"type": "number"}, "minItems": 1 }
+                "name":      { "type": "string" },
+                "data":      { "type": "array", "items": {"type": "number"}, "minItems": 1 },
+                "parameter": { "type": "string" },
+                "nodes":     { "type": "array", "items": {"type": "number"}, "minItems": 2 },
+                "templates": {
+                    "type":  "array",
+                    "items": { "type": "array", "items": {"type": "number"}, "minItems": 1 },
+                    "minItems": 2
+                }
             },
             "required": ["name", "data"],
             "additionalProperties": false
@@ -82,6 +89,8 @@
                     "items": {
                         "anyOf": [
                             { "$ref": "#/definitions/modifier/histosys" },
+                            { "$ref": "#/definitions/modifier/lagrange_morphing" },
+                            { "$ref": "#/definitions/modifier/tm_morphing" },
                             { "$ref": "#/definitions/modifier/lumi" },
                             { "$ref": "#/definitions/modifier/normfactor" },
                             { "$ref": "#/definitions/modifier/normsys" },
@@ -96,6 +105,70 @@
             "additionalProperties": false
         },
         "modifier": {
+            "tm_morphing": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "type": { "const": "tm_morphing" },
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "nodes": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "minItems": 2
+                            },
+                            "kind": {
+                                "type": "string",
+                                "enum": ["linear", "bilinear"]
+                            },
+                            "templates": {
+                                "type": "array",
+                                "items": {
+                                    "type": "array",
+                                    "items": {"type": "number"},
+                                    "minItems": 1
+                                },
+                                "minItems": 1
+                            }
+                        },
+                        "required": ["nodes", "kind", "templates"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["name", "type", "data"],
+                "additionalProperties": false
+            },
+            "lagrange_morphing": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "type": { "const": "lagrange_morphing" },
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "nodes": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "minItems": 2
+                            },
+                            "templates": {
+                                "type": "array",
+                                "items": {
+                                    "type": "array",
+                                    "items": {"type": "number"},
+                                    "minItems": 1
+                                },
+                                "minItems": 2
+                            }
+                        },
+                        "required": ["nodes", "templates"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["name", "type", "data"],
+                "additionalProperties": false
+            },
             "histosys": {
                 "type": "object",
                 "properties": {
