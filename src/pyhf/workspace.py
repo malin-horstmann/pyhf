@@ -21,8 +21,6 @@ from pyhf.pdf import Model
 import functools
 import operator
 
-import numpy as np
-
 log = logging.getLogger(__name__)
 
 __all__ = ["Workspace"]
@@ -324,18 +322,8 @@ class Workspace(_ChannelSummaryMixin, dict):
             self.measurement_names.append(measurement['name'])
 
         self.observations  = {}
-        self.obs_templates = {}   # channel -> list of n arrays  (optional)
-        self.obs_nodes     = {}   # channel -> list of n floats  (optional)
-        self.obs_par_name  = {}   # channel -> parameter name    (optional)
         for obs in self['observations']:
             self.observations[obs['name']] = obs['data']
-            if 'templates' in obs and 'nodes' in obs:
-                self.obs_templates[obs['name']] = [
-                    np.asarray(t, dtype=float) for t in obs['templates']
-                ]
-                self.obs_nodes[obs['name']] = [float(n) for n in obs['nodes']]
-                if 'parameter' in obs:
-                    self.obs_par_name[obs['name']] = obs['parameter']
 
         if config_kwargs:
             raise exceptions.Unsupported(
@@ -461,131 +449,33 @@ class Workspace(_ChannelSummaryMixin, dict):
 
         return Model(modelspec, **config_kwargs)
 
-    def data(self, model, pars=None, obs_templates=None, include_auxdata=True):
+    def data(self, model, include_auxdata=True):
         """
         Return the data for the supplied model with or without auxiliary data from the model.
 
         The model is needed as the order of the data depends on the order of the channels in the model.
 
-        When ``pars`` is provided and a channel has parametric observation templates
-        (stored via ``nodes``, ``templates``, and ``parameter`` fields in the spec),
-        the effective observed data is Lagrange-morphed at the parameter point:
-
-            data(pars) = max( sum_k L_k(pars[par_idx]) * templates[k],  1e-3 )
-
-        This mirrors how the ``lagrange_morphing`` modifier treats sample templates,
-        making observation and background morphing fully consistent.
-
-        ``obs_templates`` can be used to override the workspace's stored observation
-        templates without rebuilding the workspace — useful for toy generation where
-        basis toy counts replace the stored Asimov templates.
-
         Raises:
           KeyError: Invalid or missing channel
 
         Args:
-            model        (~pyhf.pdf.Model): A model object adhering to the schema model.json
-            pars         (:obj:`list` or ``None``): Parameter vector.  When provided
-                         together with parametric observation templates, morphs the
-                         observations at the given parameter point.
-            obs_templates (:obj:`dict` or ``None``): Optional override mapping channel
-                         name → list of n arrays.  Uses the workspace's stored
-                         ``obs_par_name`` and ``obs_nodes`` for the morphing.
-            include_auxdata (:obj:`bool`): Whether to include auxiliary data from the
-                         model or not
+            model (~pyhf.pdf.Model): A model object adhering to the schema model.json
+            include_auxdata (:obj:`bool`): Whether to include auxiliary data from the model or not
 
         Returns:
             :obj:`list`: data
 
         """
-        def _lagrange_weights(v_val, nodes):
-            lw = []
-            for k in range(len(nodes)):
-                w = 1.0
-                for j in range(len(nodes)):
-                    if j != k:
-                        w *= (v_val - nodes[j]) / (nodes[k] - nodes[j])
-                lw.append(w)
-            return lw
-
-        effective_templates = obs_templates if obs_templates is not None else self.obs_templates
-
-        observed_data = []
-        for c in model.config.channels:
-            if (
-                pars is not None
-                and c in effective_templates
-                and c in self.obs_par_name
-            ):
-                par_name  = self.obs_par_name[c]
-                par_idx   = model.config.par_slice(par_name).start
-                v_val     = float(pars[par_idx])
-                nodes     = self.obs_nodes[c]
-                templates = [np.asarray(t, dtype=float) for t in effective_templates[c]]
-                lw        = _lagrange_weights(v_val, nodes)
-                chan_data  = sum(lw[k] * templates[k] for k in range(len(nodes)))
-                chan_data  = np.maximum(chan_data, 1e-3)
-                observed_data.extend(chan_data.tolist())
-            else:
-                try:
-                    observed_data.extend(self.observations[c])
-                except KeyError:
-                    log.error(
-                        "Invalid channel: the workspace does not have observation data for one of the channels in the model.",
-                        exc_info=True,
-                    )
-                    raise
-        if include_auxdata:
-            observed_data += model.config.auxdata
-        return observed_data
-
-    def morphed_data(self, model, v, include_auxdata=True):
-        """
-        Return Lagrange-morphed observations at parameter value ``v``.
-
-        For each channel that has observation templates (stored via ``nodes``
-        and ``templates`` fields in the spec), the effective observed data is
-
-            data(v) = max( sum_k L_k(v) * templates[k],  1e-3 )   (element-wise)
-
-        where L_k(v) are the Lagrange basis polynomials for the stored nodes.
-        Channels without templates fall back to the fixed ``self.observations``
-        value, exactly as :meth:`data` does.
-
-        This lets the workspace carry its own Asimov (or toy-sampled) data
-        basis and morph them consistently with the background/signal modifier,
-        replacing the manual ``data_v`` construction in the scan loop.
-
-        Args:
-            model  (~pyhf.pdf.Model): The model (needed for channel order and auxdata).
-            v      (float): Value of the morphing parameter.
-            include_auxdata (bool): Whether to append auxiliary data.
-
-        Returns:
-            list: Morphed observed data (+ auxdata if requested).
-        """
-        def _lagrange_weights(v_val, nodes):
-            lw = []
-            for k in range(len(nodes)):
-                w = 1.0
-                for j in range(len(nodes)):
-                    if j != k:
-                        w *= (v_val - nodes[j]) / (nodes[k] - nodes[j])
-                lw.append(w)
-            return lw
-
-        observed_data = []
-        for c in model.config.channels:
-            if c in self.obs_templates:
-                nodes     = self.obs_nodes[c]
-                templates = self.obs_templates[c]
-                lw        = _lagrange_weights(float(v), nodes)
-                chan_data  = sum(lw[k] * templates[k] for k in range(len(nodes)))
-                chan_data  = np.maximum(chan_data, 1e-3)
-                observed_data.extend(chan_data.tolist())
-            else:
-                observed_data.extend(self.observations[c])
-
+        try:
+            observed_data = functools.reduce(
+                operator.iadd, (self.observations[c] for c in model.config.channels), []
+            )
+        except KeyError:
+            log.error(
+                "Invalid channel: the workspace does not have observation data for one of the channels in the model.",
+                exc_info=True,
+            )
+            raise
         if include_auxdata:
             observed_data += model.config.auxdata
         return observed_data
